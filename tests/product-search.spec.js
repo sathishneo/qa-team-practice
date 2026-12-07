@@ -1,7 +1,7 @@
 import { test, expect } from "../fixtures/test.js";
 
-test.describe("Product Search -QA-101", () => {
-  test("Verify valid product name search", async ({
+test.describe("Product Search - QA-101 @regression", () => {
+    test("Verify valid product name search", async ({
     authenticatedProducts,
   }) => {
     await authenticatedProducts.search("Keyboard");
