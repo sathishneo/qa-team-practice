@@ -8,13 +8,37 @@ pipeline {
 
     options {
         skipDefaultCheckout(true)
+
+        // Prevent simultaneous builds
+        disableConcurrentBuilds()
     }
 
     stages {
 
+        stage('Clean Previous Reports') {
+            steps {
+                // Delete previous build reports
+                bat '''
+                    @echo off
+
+                    for %%D in (playwright-report test-results allure-results allure-report) do (
+                        if exist "%%D" (
+                            rmdir /s /q "%%D"
+                            if exist "%%D" exit /b 1
+                        )
+                    )
+                '''
+
+                script {
+                    // Confirm successful cleanup
+                    env.REPORT_CLEANUP_COMPLETE = 'true'
+                }
+            }
+        }
+
         stage('Checkout') {
             steps {
-                // Retrieve source code from GitHub
+                // Retrieve code from GitHub
                 checkout scm
             }
         }
@@ -29,7 +53,6 @@ pipeline {
 
         stage('Install Dependencies') {
             steps {
-                // Install dependencies from package-lock.json
                 bat 'npm.cmd ci'
             }
         }
@@ -42,10 +65,11 @@ pipeline {
 
         stage('Execute Tests') {
             steps {
-                // Remove previous Allure results to avoid mixing executions
-                bat 'if exist allure-results rmdir /s /q allure-results'
+                script {
+                    // Confirm test execution stage started
+                    env.TEST_EXECUTION_STARTED = 'true'
+                }
 
-                // Execute Playwright tests
                 bat 'npx.cmd playwright test'
             }
         }
@@ -55,35 +79,57 @@ pipeline {
 
         always {
 
-            // Archive reports, screenshots, videos and traces
-            archiveArtifacts(
-                artifacts: 'playwright-report/**, test-results/**, allure-results/**',
-                allowEmptyArchive: true
-            )
+            script {
 
-            // Publish JUnit test results
-            junit(
-                testResults: 'test-results/results.xml',
-                allowEmptyResults: true
-            )
+                // Prevent publishing reports from previous builds
+                if (env.REPORT_CLEANUP_COMPLETE == 'true' &&
+                    env.TEST_EXECUTION_STARTED == 'true') {
 
-            // Publish Playwright HTML report
-            publishHTML(target: [
-                reportDir: 'playwright-report',
-                reportFiles: 'index.html',
-                reportName: 'Playwright HTML Report',
-                keepAll: true,
-                alwaysLinkToLastBuild: true,
-                allowMissing: true
-            ])
+                    // Archive reports and failure evidence
+                    archiveArtifacts(
+                        artifacts: 'playwright-report/**, test-results/**, allure-results/**',
+                        allowEmptyArchive: true
+                    )
 
-            // Generate and publish Allure report
-            allure([
-                includeProperties: false,
-                jdk: '',
-                results: [[path: 'allure-results']],
-                reportBuildPolicy: 'ALWAYS'
-            ])
+                    // Publish JUnit report
+                    if (fileExists('test-results/results.xml')) {
+                        junit(
+                            testResults: 'test-results/results.xml'
+                        )
+                    } else {
+                        echo 'JUnit results unavailable'
+                    }
+
+                    // Publish Playwright HTML report
+                    if (fileExists('playwright-report/index.html')) {
+                        publishHTML(target: [
+                            reportDir: 'playwright-report',
+                            reportFiles: 'index.html',
+                            reportName: 'Playwright HTML Report',
+                            keepAll: true,
+                            alwaysLinkToLastBuild: true,
+                            allowMissing: false
+                        ])
+                    } else {
+                        echo 'Playwright HTML report unavailable'
+                    }
+
+                    // Generate and publish Allure report
+                    if (fileExists('allure-results')) {
+                        allure([
+                            includeProperties: false,
+                            jdk: '',
+                            results: [[path: 'allure-results']],
+                            reportBuildPolicy: 'ALWAYS'
+                        ])
+                    } else {
+                        echo 'Allure results unavailable'
+                    }
+
+                } else {
+                    echo 'Report publishing skipped: cleanup failed or tests did not start.'
+                }
+            }
 
             echo 'Pipeline execution completed'
         }
@@ -94,6 +140,14 @@ pipeline {
 
         failure {
             echo 'Automation execution failed'
+        }
+
+        unstable {
+            echo 'Pipeline completed with issues'
+        }
+
+        aborted {
+            echo 'Pipeline execution aborted'
         }
     }
 }
