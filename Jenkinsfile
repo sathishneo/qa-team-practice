@@ -1,5 +1,5 @@
 pipeline {
-    // Execute on an available Jenkins agent
+
     agent any
 
     environment {
@@ -7,11 +7,11 @@ pipeline {
     }
 
     options {
-        // Prevent duplicate automatic checkout
         skipDefaultCheckout(true)
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 // Retrieve source code from GitHub
@@ -21,7 +21,6 @@ pipeline {
 
         stage('Verify Tools') {
             steps {
-                // Verify tools accessible to Jenkins
                 bat 'node --version'
                 bat 'npm.cmd --version'
                 bat 'git --version'
@@ -30,37 +29,71 @@ pipeline {
 
         stage('Install Dependencies') {
             steps {
-                // Install packages using package-lock.json
+                // Install dependencies from package-lock.json
                 bat 'npm.cmd ci'
             }
         }
 
         stage('Install Browsers') {
             steps {
-                // Install Playwright browser binaries
                 bat 'npx.cmd playwright install'
             }
         }
 
         stage('Execute Tests') {
             steps {
-                // Execute Playwright automation suite
+                // Remove previous Allure results to avoid mixing executions
+                bat 'if exist allure-results rmdir /s /q allure-results'
+
+                // Execute Playwright tests
                 bat 'npx.cmd playwright test'
             }
         }
     }
 
     post {
+
+        always {
+
+            // Archive reports, screenshots, videos and traces
+            archiveArtifacts(
+                artifacts: 'playwright-report/**, test-results/**, allure-results/**',
+                allowEmptyArchive: true
+            )
+
+            // Publish JUnit test results
+            junit(
+                testResults: 'test-results/results.xml',
+                allowEmptyResults: true
+            )
+
+            // Publish Playwright HTML report
+            publishHTML(target: [
+                reportDir: 'playwright-report',
+                reportFiles: 'index.html',
+                reportName: 'Playwright HTML Report',
+                keepAll: true,
+                alwaysLinkToLastBuild: true,
+                allowMissing: true
+            ])
+
+            // Generate and publish Allure report
+            allure([
+                includeProperties: false,
+                jdk: '',
+                results: [[path: 'allure-results']],
+                reportBuildPolicy: 'ALWAYS'
+            ])
+
+            echo 'Pipeline execution completed'
+        }
+
         success {
             echo 'Automation execution successful'
         }
 
         failure {
             echo 'Automation execution failed'
-        }
-
-        always {
-            echo 'Pipeline execution completed'
         }
     }
 }
